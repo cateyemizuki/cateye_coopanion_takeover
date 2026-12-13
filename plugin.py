@@ -967,14 +967,6 @@ class CoopanionTakeover(MaiBotPlugin):
         )
         return {"action": "continue", "modified_kwargs": {**kwargs, "items": items, "tool_definitions": tool_defs}}
 
-    @HookHandler(
-        "maisaka.planner.after_response",
-        name="coopanion_takeover_planned",
-        mode=HookMode.BLOCKING,
-        order=HookOrder.LATE,
-        timeout_ms=1000,
-        error_policy=ErrorPolicy.SKIP,
-    )
     def _rewrite_pet_act_reply(self, call, items, origin):
         """Rewrite pet_act(actions=[..., 'reply', ...]) into a native reply call carrying desktop choreography."""
         if call.get("item_type") != "FunctionCallItem":
@@ -1037,6 +1029,14 @@ class CoopanionTakeover(MaiBotPlugin):
         self._pending_choreography = None
         return None
 
+    @HookHandler(
+        "maisaka.planner.after_response",
+        name="coopanion_takeover_planned",
+        mode=HookMode.BLOCKING,
+        order=HookOrder.LATE,
+        timeout_ms=1000,
+        error_policy=ErrorPolicy.SKIP,
+    )
     async def planned(self, **kwargs):
         if kwargs.get("session_id") != self.config.bridge.target_session:
             return {"action": "continue"}

@@ -286,6 +286,12 @@ class TestReplyPlannerRouting(unittest.IsolatedAsyncioTestCase):
     async def test_pet_say_removed_from_planner_tools(self):
         self.assertNotIn("pet_say", plugin_mod.TOOLS)
         self.assertEqual(set(plugin_mod.TOOLS), {"pet_ask", "pet_move_to", "pet_quiet", "pet_act"})
+        # Guard against accidentally decorating helper methods instead of planned().
+        self.assertFalse(hasattr(plugin_mod.CoopanionTakeover._rewrite_pet_act_reply, "_component_meta"))
+        self.assertEqual(
+            plugin_mod.CoopanionTakeover.planned._component_meta[0],
+            ("maisaka.planner.after_response",),
+        )
 
     async def test_desktop_reply_pipeline_keeps_markers_for_pet_and_clean_text_for_history(self):
         # Simulate desktop message origin.
