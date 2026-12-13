@@ -13,8 +13,8 @@
 ### 1. 职责分离：回复归 Replyer，决策归 Planner
 
 - **所有开口发言统一走 MaiBot 原生 `reply`（Replyer）**：确保桌面气泡回复与 QQ 保持一致的人设、表达习惯与聊天记忆。
-- **保留桌宠表情与动作能力**：回复路由到桌面时，插件向 Replyer 注入当前形象词表，允许在话语中自然穿插 `【表情, 动作】` 与 `<表情>` 标记；发送前自动清洗标记写入 MaiBot 历史，同时将完整带标记脚本经独立出站网关（`coopanion_desktop_egress`）送往 Coopanion 原生 `pet_say`，绝不串发到 QQ。
-- **Planner 专注非发言决策与动作**：保留 `pet_act`（无声表情/动作）、`pet_move_to`（移动）、`pet_ask`（选项气泡提问）、`pet_quiet`（静音/安静片刻）以及 `reply` 的跨渠道选项（默认跟随触发来源，支持显式切换 `desktop` / `qq`）。
+- **动作+回复一体化编排**：Planner 可在 `pet_act` 的 `actions` 中直接放入特殊占位 `"reply"`（例如 `["happy", "reply", "hop"]`，或在 `reply` 的 `plugin_options` 传入 `actions`）；插件自动将该调用转交给 MaiBot 原生 `reply`（Replyer）生成符合人设的可见台词回填到 `"reply"` 位置（并保留句中 `<表情>` 微表情），拼装为 `【happy】台词<表情>【hop】` 送往 Coopanion，同时清洗标记写入 MaiBot 历史，绝不串发到 QQ。
+- **Planner 专注非发言决策与动作**：保留 `pet_act`（无声动作或带 `"reply"` 占位的编排）、`pet_move_to`（移动）、`pet_ask`（选项气泡提问）、`pet_quiet`（静音/安静片刻）以及 `reply` 的跨渠道选项（默认跟随触发来源，支持显式切换 `desktop` / `qq`）。
 
 ### 2. 拟人化桌面活动感知与主动陪伴
 

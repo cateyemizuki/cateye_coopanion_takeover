@@ -86,9 +86,11 @@ sys.modules["cateye_coopanion_takeover"] = pkg
 from cateye_coopanion_takeover import plugin as plugin_mod  # noqa: E402
 from cateye_coopanion_takeover.proactive import (  # noqa: E402
     ProactiveCompanion,
+    compose_choreographed_script,
     format_ambient_activity,
     in_quiet_hours,
     sanitize_activity,
+    split_action_choreography,
     strip_pet_markers,
 )
 
@@ -134,6 +136,23 @@ class TestMarkersAndProactive(unittest.TestCase):
         raw = "【微笑, 招手】博士，打完这把<歪头>记得喝水\n【鼓掌】赢了真不错"
         self.assertEqual(strip_pet_markers(raw), "博士，打完这把记得喝水\n赢了真不错")
         self.assertEqual(strip_pet_markers("【微笑】"), "")
+
+    def test_choreography_split_and_compose(self):
+        self.assertEqual(split_action_choreography(["happy", "reply", "hop"]), (["happy"], True, ["hop"]))
+        self.assertEqual(split_action_choreography(["happy", "wave"]), (["happy", "wave"], False, []))
+        self.assertEqual(
+            compose_choreographed_script(["happy", "reply", "hop"], "博士怎么又拎我<shy>"),
+            "【happy】博士怎么又拎我<shy>【hop】",
+        )
+        # Merges cleanly when Replyer already starts with 【...】
+        self.assertEqual(
+            compose_choreographed_script(["happy", "reply", "hop"], "【happy, smile】早安"),
+            "【happy, smile】早安【hop】",
+        )
+        self.assertEqual(
+            compose_choreographed_script(["reply", "hop"], "收到"),
+            "收到【hop】",
+        )
 
     def test_quiet_hours_overnight_and_daytime(self):
         self.assertTrue(in_quiet_hours("01:00-07:30", datetime(2026, 12, 13, 2, 15)))
@@ -419,6 +438,69 @@ class TestReplyPlannerRouting(unittest.IsolatedAsyncioTestCase):
         ]
         after = await self.plugin.planned(session_id="sess-target", output_items=calls)
         self.assertEqual([o["tool_call"]["func_name"] for o in after["modified_kwargs"]["output_items"]], ["pet_act", "reply"])
+
+    async def test_pet_act_with_reply_slot_end_to_end(self):
+        touch_id = "coo:touch-choreo"
+        alias = plugin_mod.display_id(touch_id)
+        entry = {
+            "kind": "touch", "message_id": touch_id,
+            "until": plugin_mod.monotonic() + 60.0,
+            "handled": False, "acted": False, "replied": False,
+        }
+        self.plugin._inputs[alias] = entry
+        self.plugin._inputs_by_id[touch_id] = entry
+        items = [{"item_type": "UserMessageItem", "parts": [{"type": "text", "text": f'<message msg_id="{alias}">被拎起放下</message>'}]}]
+        tool_defs = [{"name": "wait"}, {"name": "reply"}, {"name": "pet_act"}]
+
+        await self.plugin.planner(session_id="sess-target", items=items, tool_definitions=tool_defs)
+        calls = [{
+            "item_type": "FunctionCallItem",
+            "meta": {"item_id": "i1"},
+            "tool_call": {
+                "call_id": "c1",
+                "func_name": "pet_act",
+                "args": {"actions": ["happy", "reply", "hop"]},
+            },
+        }]
+        after = await self.plugin.planned(session_id="sess-target", output_items=calls)
+        out = after["modified_kwargs"]["output_items"]
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]["tool_call"]["func_name"], "reply")
+        rargs = out[0]["tool_call"]["args"]
+        self.assertTrue(rargs["chat_anlyze"])
+        self.assertEqual(rargs["plugin_options"][plugin_mod.REPLY_EXT_FULL]["actions"], ["happy", "reply", "hop"])
+
+        # Replyer gets choreography hint in extra_prompt.
+        prep = await self.plugin.replyer_before_request(
+            session_id="sess-target",
+            reply_message_id=touch_id,
+            reply_tool_args=rargs,
+            extra_prompt="",
+        )
+        self.assertIn("前置动作 [happy] → 你的发言 → 后置动作 [hop]", prep["modified_kwargs"]["extra_prompt"])
+
+        # before_post_process composes full script and keeps clean text for MaiBot history.
+        post = await self.plugin.before_post_process(
+            session_id="sess-target",
+            reply_message_id=touch_id,
+            reply_tool_args=rargs,
+            response="别突然拎我呀<shy>",
+            skip_post_process=False,
+            enable_splitter=True,
+            enable_chinese_typo=True,
+        )
+        self.assertEqual(post["modified_kwargs"]["response"], "别突然拎我呀")
+
+        # before_send -> desktop_egress delivers 【happy】别突然拎我呀<shy>【hop】 to pet_say.
+        outbound = {
+            "session_id": "sess-target", "platform": "qq", "account_id": "20002", "scope": "",
+            "processed_plain_text": "别突然拎我呀", "message_info": {"additional_config": {}},
+        }
+        routed = await self.plugin.before_send(message=outbound, typing=True, set_reply=True)
+        rm = routed["modified_kwargs"]["message"]
+        self.assertEqual(rm["message_info"]["additional_config"]["cateye_coo_script"], "【happy】别突然拎我呀<shy>【hop】")
+        egress = await self.plugin.desktop_egress(message=rm)
+        self.assertTrue(egress["success"])
 
 
 if __name__ == "__main__":

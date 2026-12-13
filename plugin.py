@@ -37,7 +37,13 @@ from maibot_sdk import (
 from maibot_sdk.types import ErrorPolicy, HookMode, HookOrder
 
 from .journal import Journal, encode, now
-from .proactive import ProactiveCompanion, format_ambient_activity, strip_pet_markers
+from .proactive import (
+    ProactiveCompanion,
+    compose_choreographed_script,
+    format_ambient_activity,
+    split_action_choreography,
+    strip_pet_markers,
+)
 
 
 PLUGIN = "cateye.coopanion-takeover"
@@ -69,9 +75,11 @@ PROACTIVE_MARKER = "【桌面日常陪伴·主动观察】"
 PROMPT = """【Coopanion 接管】
 你是本会话唯一的决策者，QQ 和 Coopanion 桌面是同一个人的两个入口。
 职责分工：
-- 只要决定开口说话，统一调用 `reply`（交给 Replyer 按你的人设生成对话）；不要自己编造气泡台词。
-- 桌面来信、桌宠交互和桌面主动陪伴轮次，`reply` 默认直接通过桌宠气泡发出，不会发到 QQ；QQ 来信默认通过 QQ 发出。仅在确有必要跨渠道时，才在 `reply` 的 `plugin_options` 中显式指定 `channel`（`desktop` 或 `qq`）。
-- 桌面非发言动作使用原生桌宠工具：`pet_act`（无声表情/动作）、`pet_move_to`（移动）、`pet_ask`（带选项提问）、`pet_quiet`（静音/安静片刻）。
+- 只要决定开口说话，统一交给 Replyer 按你的人设生成对话；不要自己编造气泡台词。
+- 支持两种桌面发言方式：
+  1. **动作+回复一体化编排（推荐）**：调用 `pet_act(actions=["happy", "reply", "hop"], chat_anlyze="...")`，把 `"reply"` 放进 `actions` 序列作为发言占位（或直接用 `reply` 的 `plugin_options` 传 `actions`）；前置动作会先播放，`"reply"` 位置自动交给 Replyer 生成符合人设的可见回复并回填（保留句中微表情），说完后再播后置动作。
+  2. **纯发言或跨渠道发言**：直接调用 `reply`（桌面来信、桌宠交互和桌面主动陪伴默认发往桌宠气泡，QQ 来信默认发往 QQ；仅需跨渠道时才在 `plugin_options` 显式填 `channel`）。
+- 仅做无声动作/移动/提问/安静：使用 `pet_act`（不含 `"reply"`）、`pet_move_to`、`pet_ask`、`pet_quiet`。
 - 桌面回复不支持 QQ 表情包，发往桌面时不要附带 `attach_emoji`。流水同步仅用于展示，重连不会重复执行。"""
 
 DESKTOP_REPLY_GUIDANCE = """【Coopanion 桌面气泡回复要求】
@@ -87,7 +95,14 @@ REPLY_EXT_PARAMETERS = {
             "type": "string",
             "enum": ["desktop", "qq"],
             "description": "可选。显式指定本次回复出口：desktop 走桌宠气泡，qq 走 QQ 私聊；省略时自动跟随当前触发来源。",
-        }
+        },
+        "actions": {
+            "type": "array",
+            "items": {"type": "string"},
+            "minItems": 1,
+            "maxItems": 8,
+            "description": "可选。桌面动作编排序列，可用 \"reply\" 作为发言占位，例如 [\"happy\", \"reply\", \"hop\"]。",
+        },
     },
     "additionalProperties": False,
 }
@@ -256,6 +271,36 @@ def extract_explicit_channel(reply_tool_args):
     return None
 
 
+def extract_choreography_actions(reply_tool_args):
+    if not isinstance(reply_tool_args, dict):
+        return None
+    opts = reply_tool_args.get("plugin_options")
+    if not isinstance(opts, dict):
+        return None
+    ext = opts.get(REPLY_EXT_FULL)
+    if not isinstance(ext, dict):
+        return None
+    raw = ext.get("actions")
+    if isinstance(raw, list) and raw:
+        cleaned = [str(w).strip() for w in raw if isinstance(w, str) and w.strip()]
+        return cleaned[:8] if cleaned else None
+    return None
+
+
+def extract_planner_thought(items):
+    parts = []
+    for item in items or ():
+        if item.get("item_type") == "FunctionCallItem":
+            continue
+        if isinstance(item.get("text"), str) and item["text"].strip():
+            parts.append(item["text"].strip())
+        for part in item.get("parts") or ():
+            if part.get("type") == "text" and isinstance(part.get("text"), str) and part["text"].strip():
+                parts.append(part["text"].strip())
+    joined = " ".join(parts).strip()
+    return joined[:260] if joined else ""
+
+
 class CoopanionTakeover(MaiBotPlugin):
     config_model = Settings
 
@@ -289,6 +334,7 @@ class CoopanionTakeover(MaiBotPlugin):
         self._last_planner_origin = None
         self._last_planner_origin_until = 0.0
         self._active_proactive = None
+        self._pending_choreography = None
         self._pending_desktop_deliveries = deque()
         self._desktop_batch_until = 0.0
         self._thinking_until = 0.0
@@ -326,6 +372,7 @@ class CoopanionTakeover(MaiBotPlugin):
             self._last_planner_origin = None
             self._last_planner_origin_until = 0.0
             self._active_proactive = None
+            self._pending_choreography = None
             self._pending_desktop_deliveries.clear()
             self._desktop_batch_until = 0.0
             self._thinking_until = 0.0
@@ -928,23 +975,97 @@ class CoopanionTakeover(MaiBotPlugin):
         timeout_ms=1000,
         error_policy=ErrorPolicy.SKIP,
     )
+    def _rewrite_pet_act_reply(self, call, items, origin):
+        """Rewrite pet_act(actions=[..., 'reply', ...]) into a native reply call carrying desktop choreography."""
+        if call.get("item_type") != "FunctionCallItem":
+            return None
+        tc = call.get("tool_call") or {}
+        if tc.get("func_name") != "pet_act":
+            return None
+        raw_args = tc.get("args") if isinstance(tc.get("args"), dict) else {}
+        before, has_reply, after = split_action_choreography(raw_args.get("actions"))
+        if not has_reply:
+            return None
+        normalized = [*before, "reply", *after][:8]
+        self._pending_choreography = {"actions": normalized, "until": monotonic() + 45.0}
+        anlyze = str(raw_args.get("chat_anlyze") or "").strip()
+        if not anlyze:
+            anlyze = extract_planner_thought(items)
+        if not anlyze:
+            seq = " -> ".join(normalized)
+            if origin and origin.get("kind") == "touch":
+                anlyze = f"对方刚与桌宠进行了互动，准备按动作序列（{seq}）自然回应一句。"
+            elif origin and origin.get("kind") == "desktop_proactive":
+                anlyze = f"桌宠准备在桌面上主动搭话，按动作序列（{seq}）自然说一句。"
+            else:
+                anlyze = f"准备通过桌宠按动作序列（{seq}）自然回复当前对话。"
+        reply_args = {
+            "chat_anlyze": anlyze,
+            "after_reply": "wait",
+            "plugin_options": {
+                REPLY_EXT_FULL: {
+                    "channel": "desktop",
+                    "actions": normalized,
+                }
+            },
+        }
+        style = raw_args.get("reply_style")
+        if style in {"简短表达", "正常回复", "长回复"}:
+            reply_args["reply_style"] = style
+        elif origin and origin.get("kind") == "touch":
+            reply_args["reply_style"] = "简短表达"
+        return {
+            **call,
+            "tool_call": {
+                **tc,
+                "func_name": "reply",
+                "args": reply_args,
+            },
+        }
+
+    def _active_choreography(self, reply_tool_args, *, consume=False):
+        actions = extract_choreography_actions(reply_tool_args)
+        if actions:
+            if consume:
+                self._pending_choreography = None
+            return actions
+        pending = self._pending_choreography
+        if pending and pending["until"] > monotonic():
+            if consume:
+                self._pending_choreography = None
+            return list(pending["actions"])
+        self._pending_choreography = None
+        return None
+
     async def planned(self, **kwargs):
-        if kwargs.get("session_id") != self.config.bridge.target_session or not self._planning:
+        if kwargs.get("session_id") != self.config.bridge.target_session:
             return {"action": "continue"}
         origin = self._planning
         self._planning = None
-        items = kwargs.get("output_items") or []
+        items = list(kwargs.get("output_items") or ())
         calls = [i for i in items if i.get("item_type") == "FunctionCallItem"]
-        if origin["kind"] != "touch":
+        if not origin or origin["kind"] != "touch":
+            rewritten_any = False
+            new_items = []
+            for item in items:
+                rewritten = self._rewrite_pet_act_reply(item, items, origin)
+                if rewritten is not None:
+                    new_items.append(rewritten)
+                    rewritten_any = True
+                else:
+                    new_items.append(item)
+            items = new_items
+            calls = [i for i in items if i.get("item_type") == "FunctionCallItem"]
             names = {i["tool_call"]["func_name"] for i in calls}
-            if not names or names & (set(TOOLS) | {"reply", "wait", "stop"}):
-                self._thinking_until = 0.0
-                if names & (set(TOOLS) | {"wait", "stop"}):
-                    origin["handled"] = True
-            if names & {"wait", "stop"}:
-                origin["until"] = 0.0
-                if origin.get("kind") == "desktop_proactive":
-                    self._active_proactive = None
+            if origin:
+                if not names or names & (set(TOOLS) | {"reply", "wait", "stop"}):
+                    self._thinking_until = 0.0
+                    if names & (set(TOOLS) | {"wait", "stop"}):
+                        origin["handled"] = True
+                if names & {"wait", "stop"}:
+                    origin["until"] = 0.0
+                    if origin.get("kind") == "desktop_proactive":
+                        self._active_proactive = None
             # When Planner invokes reply + desktop action in the same batch, execute pet_act/pet_move_to
             # before reply so reply's default after_reply="wait" does not cancel the motion.
             if "reply" in names and (names & {"pet_act", "pet_move_to"}):
@@ -955,9 +1076,11 @@ class CoopanionTakeover(MaiBotPlugin):
                     "action": "continue",
                     "modified_kwargs": {**kwargs, "output_items": [*non_calls, *pre_actions, *other_calls]},
                 }
+            if rewritten_any:
+                return {"action": "continue", "modified_kwargs": {**kwargs, "output_items": items}}
             return {"action": "continue"}
 
-        # A gesture allows up to one pet_act and/or one desktop reply (simultaneously or sequentially),
+        # A gesture allows pet_act(actions=[..., "reply", ...]) OR up to one pet_act and/or one desktop reply,
         # never a QQ fallback or a timed follow-up.
         self._thinking_until = 0.0
         allowed = origin.get("allowed", set())
@@ -971,17 +1094,24 @@ class CoopanionTakeover(MaiBotPlugin):
                 (i for i in calls if i["tool_call"]["func_name"] == "reply" and "reply" in allowed),
                 None,
             )
-            if act_call is not None:
+            rewritten_act = self._rewrite_pet_act_reply(act_call, items, origin) if act_call is not None else None
+            if rewritten_act is not None and "reply" in allowed:
                 origin["acted"] = True
-                selected.append(act_call)
-            if reply_call is not None:
                 origin["replied"] = True
                 origin["handled"] = True
-                args = dict(reply_call["tool_call"].get("args") or {})
-                args["after_reply"] = "wait"
-                args.pop("wait_seconds", None)
-                args.pop("attach_emoji", None)
-                selected.append({**reply_call, "tool_call": {**reply_call["tool_call"], "args": args}})
+                selected.append(rewritten_act)
+            else:
+                if act_call is not None and rewritten_act is None:
+                    origin["acted"] = True
+                    selected.append(act_call)
+                if reply_call is not None:
+                    origin["replied"] = True
+                    origin["handled"] = True
+                    args = dict(reply_call["tool_call"].get("args") or {})
+                    args["after_reply"] = "wait"
+                    args.pop("wait_seconds", None)
+                    args.pop("attach_emoji", None)
+                    selected.append({**reply_call, "tool_call": {**reply_call["tool_call"], "args": args}})
         if not selected:
             origin["handled"] = True
             origin["until"] = 0.0
@@ -1004,8 +1134,7 @@ class CoopanionTakeover(MaiBotPlugin):
             if origin["kind"] == "touch":
                 source = (
                     "\n本轮消息来自 Coo（Coopanion）桌宠动作通知，不当作用户说的话。"
-                    "轻触可以无声结束（wait）、只用 `pet_act` 做动作、只用 `reply` 开口，"
-                    "也可以同时调用 `pet_act` 和 `reply` 边做动作边说话（`reply` 走 Replyer 发往桌宠气泡，本身也可穿插表情动作）。"
+                    "轻触可以无声结束（wait）、只用 `pet_act` 做动作，或者在 `pet_act` 的 `actions` 里放进 `\"reply\"` 占位（例如 `[\"happy\", \"reply\", \"hop\"]`）实现先做动作→由 Replyer 生成台词→再做收尾动作。"
                     "放下或抛出表示已松手。禁止发 QQ、追问或定时续聊。"
                 )
             elif origin["kind"] == "desktop_proactive":
@@ -1027,7 +1156,7 @@ class CoopanionTakeover(MaiBotPlugin):
             sections.append(f"当前桌宠形象：{self._pet_env['body']}")
         if self._pet_env.get("vocab"):
             sections.append(
-                "调用 `pet_act` 的 `actions` 时，必须严格使用下方当前形象词表里的名称或英文 id：\n"
+                "调用 `pet_act` 的 `actions` 时，除特殊发言占位 `\"reply\"` 外，其余动作词必须严格使用下方当前形象词表里的名称或英文 id：\n"
                 + self._pet_env["vocab"]
             )
         if self._pet_env.get("moves"):
@@ -1036,8 +1165,21 @@ class CoopanionTakeover(MaiBotPlugin):
             return base
         return base + "\n\n【当前桌宠形象与动作词表】\n" + "\n\n".join(sections)
 
-    def _desktop_replyer_prompt(self, origin):
+    def _desktop_replyer_prompt(self, origin, actions=None):
         parts = [DESKTOP_REPLY_GUIDANCE]
+        if actions:
+            before, _, after = split_action_choreography(actions)
+            steps = []
+            if before:
+                steps.append(f"前置动作 [{', '.join(before)}]")
+            steps.append("你的发言")
+            if after:
+                steps.append(f"后置动作 [{', '.join(after)}]")
+            parts.append(
+                "【本轮动作编排】已安排序列："
+                + " → ".join(steps)
+                + "。请顺着这套动作情绪自然说出对应台词，无需重复把前置/后置动作写进正文；若句中需要微表情变化，仍可穿插 `<表情>`。"
+            )
         if origin and origin.get("kind") == "touch":
             parts.append("本轮是对桌宠被轻戳/抚摸/放下等动作的即时反应，按当下心情简短自然说一句即可。")
         elif origin and origin.get("kind") == "desktop_proactive":
@@ -1065,16 +1207,22 @@ class CoopanionTakeover(MaiBotPlugin):
         origin = self._origin_for_reply(kwargs.get("reply_message_id"))
         channel = self._decide_reply_channel(kwargs.get("reply_tool_args"), origin, available)
         if channel == "abort_offline":
+            self._pending_choreography = None
             return {
                 "action": "abort",
                 "custom_result": {"reason": "Coopanion 桌宠当前离线，本次桌面回复已取消（未改发 QQ）。"},
             }
         if channel != "desktop":
             return {"action": "continue"}
-        addon = self._desktop_replyer_prompt(origin)
+        actions = self._active_choreography(kwargs.get("reply_tool_args"), consume=False)
+        addon = self._desktop_replyer_prompt(origin, actions=actions)
         existing = str(kwargs.get("extra_prompt") or "").strip()
         combined = f"{existing}\n\n{addon}" if existing else addon
-        self.ctx.logger.debug("Coopanion Replyer 已切换至桌面气泡模式，词表已注入=%s", bool(self._pet_env))
+        self.ctx.logger.debug(
+            "Coopanion Replyer 已切换至桌面气泡模式，词表已注入=%s，编排=%s",
+            bool(self._pet_env),
+            actions,
+        )
         return {"action": "continue", "modified_kwargs": {**kwargs, "extra_prompt": combined}}
 
     @HookHandler(
@@ -1093,6 +1241,7 @@ class CoopanionTakeover(MaiBotPlugin):
         origin = self._origin_for_reply(kwargs.get("reply_message_id"))
         channel = self._decide_reply_channel(kwargs.get("reply_tool_args"), origin, available)
         if channel == "abort_offline":
+            self._pending_choreography = None
             return {
                 "action": "abort",
                 "custom_result": {"reason": "Coopanion 桌宠当前离线，本次桌面回复已取消（未改发 QQ）。"},
@@ -1102,12 +1251,14 @@ class CoopanionTakeover(MaiBotPlugin):
         raw_script = str(kwargs.get("response") or "").strip()
         if not raw_script:
             return {"action": "continue"}
-        clean_text = strip_pet_markers(raw_script) or raw_script
+        actions = self._active_choreography(kwargs.get("reply_tool_args"), consume=True)
+        final_script = compose_choreographed_script(actions, raw_script) if actions else raw_script
+        clean_text = strip_pet_markers(final_script) or raw_script
         now_m = monotonic()
         while self._pending_desktop_deliveries and self._pending_desktop_deliveries[0]["until"] <= now_m:
             self._pending_desktop_deliveries.popleft()
         self._pending_desktop_deliveries.append(
-            {"clean": clean_text, "script": raw_script, "until": now_m + 30.0}
+            {"clean": clean_text, "script": final_script, "until": now_m + 30.0}
         )
         self._desktop_batch_until = now_m + 15.0
         return {
@@ -1183,6 +1334,13 @@ class CoopanionTakeover(MaiBotPlugin):
             return {"success": False, "error": TOOL_UNAVAILABLE}
         schema = TOOL_SCHEMAS[name]["parameters"]
         args = {arg: context[arg] for arg in schema["properties"] if arg in context}
+        if name == "pet_act":
+            # Native Coopanion pet_act only accepts motion/expression words; strip reply placeholder & hints.
+            before, _, after = split_action_choreography(args.get("actions"))
+            pure_actions = [*before, *after][:6]
+            if not pure_actions:
+                return {"success": False, "error": "缺少有效的桌宠动作词。"}
+            args = {"actions": pure_actions}
         if not set(schema.get("required", ())) <= args.keys():
             return {"success": False, "error": "缺少原生工具的必填参数。"}
         request_id = "native-" + uuid4().hex

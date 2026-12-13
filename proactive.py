@@ -38,6 +38,63 @@ def strip_pet_markers(script: str) -> str:
     return "\n".join(line for line in lines if line).strip()
 
 
+def split_action_choreography(actions: Any) -> tuple[list[str], bool, list[str]]:
+    """Split a pet_act/reply actions sequence around the special 'reply' placeholder.
+
+    Returns (before_actions, has_reply_slot, after_actions).
+    Duplicate 'reply' tokens and empty strings are ignored.
+    """
+    if not isinstance(actions, (list, tuple)):
+        return [], False, []
+    before: list[str] = []
+    after: list[str] = []
+    seen_reply = False
+    for raw in actions:
+        if not isinstance(raw, str):
+            continue
+        token = raw.strip()
+        if not token:
+            continue
+        if token.lower() == "reply":
+            seen_reply = True
+            continue
+        if seen_reply:
+            after.append(token)
+        else:
+            before.append(token)
+    return before, seen_reply, after
+
+
+def compose_choreographed_script(actions: Any, reply_script: str) -> str:
+    """Fill the 'reply' slot in an action sequence with Replyer's output as a Coopanion script.
+
+    Example: actions=["happy", "reply", "hop"], reply_script="早安<shy>"
+    -> "【happy】早安<shy>【hop】"
+    If reply_script already opens with 【...】, before_actions are merged cleanly into it.
+    """
+    body = str(reply_script or "").strip()
+    if not body:
+        return ""
+    before, _, after = split_action_choreography(actions)
+    if before:
+        lead_match = re.match(r"^【([^【】\n]{1,48})】\s*", body)
+        if lead_match:
+            existing = [w.strip() for w in re.split(r"[,，、\s]+", lead_match.group(1)) if w.strip()]
+            merged: list[str] = []
+            seen: set[str] = set()
+            for word in [*before, *existing]:
+                key = word.lower()
+                if key not in seen:
+                    seen.add(key)
+                    merged.append(word)
+            body = f"【{', '.join(merged)}】" + body[lead_match.end():]
+        else:
+            body = f"【{', '.join(before)}】" + body
+    if after:
+        body = body + f"【{', '.join(after)}】"
+    return body
+
+
 def _bounded_int(value: Any, *, lo: int = 0, hi: int = 86400 * 7) -> int:
     if type(value) is not int:
         return lo

@@ -97,7 +97,7 @@
   },
   {
     "name": "pet_act",
-    "description": "Play a sequence of expressions or motions without speaking (the current figure's vocabulary is in the environment section). Returns at once; words marked as held until the next action stay on.",
+    "description": "Play a sequence of expressions or motions (from the current figure's vocabulary). To speak in the middle or around motions, include the special token \"reply\" inside actions — e.g. [\"happy\", \"reply\", \"hop\"] plays happy first, delegates the spoken line to MaiBot Replyer in persona, and plays hop afterwards. Without \"reply\", plays silently.",
     "parameters": {
       "type": "object",
       "properties": {
@@ -107,8 +107,21 @@
             "type": "string"
           },
           "minItems": 1,
-          "maxItems": 6,
-          "description": "Expression or motion words, played in order."
+          "maxItems": 8,
+          "description": "Ordered sequence of figure expression/motion words, optionally containing one \"reply\" slot (e.g. [\"happy\", \"reply\", \"hop\"])."
+        },
+        "chat_anlyze": {
+          "type": "string",
+          "description": "Optional. When actions contains \"reply\", brief factual summary of the current situation for Replyer."
+        },
+        "reply_style": {
+          "type": "string",
+          "enum": [
+            "简短表达",
+            "正常回复",
+            "长回复"
+          ],
+          "description": "Optional. Length style hint for Replyer when actions contains \"reply\"."
         }
       },
       "required": [
