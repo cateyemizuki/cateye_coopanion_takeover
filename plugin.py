@@ -280,6 +280,7 @@ class CoopanionTakeover(MaiBotPlugin):
     async def on_load(self):
         self._route = None
         self._lease = 0.0
+        self._hub_ok_until = 0.0
         self._pet_env = None
         self._pet_env_hash = ""
         self._inputs = {}
@@ -318,6 +319,7 @@ class CoopanionTakeover(MaiBotPlugin):
         del config_data, version
         if scope == "self":
             self._lease = 0.0
+            self._hub_ok_until = 0.0
             self._inputs.clear()
             self._inputs_by_id.clear()
             self._planning = None
@@ -641,7 +643,7 @@ class CoopanionTakeover(MaiBotPlugin):
             args={"id": rid, "key": key, "result": result},
         )
         if ready and isinstance(receipt, dict) and receipt.get("result") == "accepted" and not receipt.get("error"):
-            self._lease = monotonic() + 8.0
+            self._lease = monotonic() + 14.0
 
     async def _dispatch(self, op, args):
         if not isinstance(args, dict):
@@ -832,17 +834,24 @@ class CoopanionTakeover(MaiBotPlugin):
         return "qq"
 
     async def _available(self):
-        if not self._active_route() or monotonic() >= self._lease:
+        now_m = monotonic()
+        if not self._active_route() or now_m >= self._lease:
+            self._hub_ok_until = 0.0
             return False
+        if now_m < self._hub_ok_until:
+            return True
         try:
             status = await asyncio.wait_for(self.ctx.api.call(HUB + "status"), 0.7)
         except (TimeoutError, OSError, RuntimeError):
+            self._hub_ok_until = 0.0
             return False
-        return bool(
+        ok = bool(
             isinstance(status, dict)
             and status.get("connected")
             and {REPLY_COMMAND, NATIVE_COMMAND} <= set(status.get("known_commands") or ())
         )
+        self._hub_ok_until = now_m + 2.5 if ok else 0.0
+        return ok
 
     @HookHandler(
         "maisaka.planner.before_request",

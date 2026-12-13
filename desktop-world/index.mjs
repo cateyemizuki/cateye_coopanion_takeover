@@ -88,6 +88,8 @@ class TakeoverWorld {
   lastEnvHash = '';
   needEnvResend = true;
   autoOpenedShell = false;
+  lastActivityAt = Date.now();
+  lastThinking = false;
   saveChain = Promise.resolve();
 
   constructor(context) {
@@ -182,6 +184,22 @@ class TakeoverWorld {
     return next;
   }
 
+  nextPollDelay() {
+    if (this.lastThinking || this.state.pending.length > 0) return 1000;
+    const idleSec = this.activityWatcher?.snapshotValue?.idle_sec ?? 0;
+    const quietMs = Date.now() - this.lastActivityAt;
+    if (quietMs < 30000) return 1000;
+    if (quietMs < 300000 && idleSec < 180) return 2500;
+    return 5000;
+  }
+
+  bumpActivity(wakeMs = 0) {
+    this.lastActivityAt = Date.now();
+    if (wakeMs > 0 && this.timer && this.nextPoll > Date.now() + wakeMs) {
+      this.schedule(wakeMs);
+    }
+  }
+
   schedule(delay) {
     if (this.abort.signal.aborted) return;
     clearTimeout(this.timer);
@@ -194,13 +212,14 @@ class TakeoverWorld {
     this.timer = setTimeout(() => {
       this.timer = null;
       this.work = this.tick()
-        .then((more) => this.schedule(more ? 0 : 1200))
+        .then((more) => this.schedule(more ? 0 : this.nextPollDelay()))
         .catch((error) => {
           this.error = error.message;
           this.online = false;
           this.nativeReady = false;
+          this.lastThinking = false;
           this.renderer.setThinking(false);
-          this.schedule(2000);
+          this.schedule(2500);
         });
     }, delay);
   }
@@ -280,7 +299,9 @@ class TakeoverWorld {
     }
     this.target = page.target;
     this.paired = page.paired === true;
-    this.renderer.setThinking(isReady && this.paired && page.thinking === true);
+    this.lastThinking = Boolean(isReady && this.paired && page.thinking === true);
+    this.renderer.setThinking(this.lastThinking);
+    if (this.lastThinking || page.rows.length > 0) this.lastActivityAt = Date.now();
     if (isReady && this.paired) await this.renderer.syncSleep(page.sleep ?? 'unknown');
     if (page.epoch !== this.state.epoch) {
       this.state.epoch = page.epoch;
@@ -349,6 +370,7 @@ class TakeoverWorld {
     batch.held = kind === 'grab';
     if (kind !== 'grab') batch.counts[kind] = (batch.counts[kind] || 0) + count;
     if (crashed) batch.counts.crash = (batch.counts.crash || 0) + 1;
+    this.lastActivityAt = at;
     if (!batch.held && this.timer && this.nextPoll > at + TOUCH_QUIET_MS) this.schedule(TOUCH_QUIET_MS);
   }
 
@@ -440,6 +462,7 @@ class TakeoverWorld {
       this.state.pending.push({ id, text: input.text, media: [], action: input.action });
       await this.save();
     }
+    this.bumpActivity(150);
     return { queued: true };
   }
 
@@ -453,6 +476,7 @@ class TakeoverWorld {
     if (this.mode !== 'active' || !this.nativeReady || !this.online || !this.paired) {
       return {ok: false, error: '接管链路未就绪。'};
     }
+    this.bumpActivity(250);
     return this.renderer.run(request);
   }
 
