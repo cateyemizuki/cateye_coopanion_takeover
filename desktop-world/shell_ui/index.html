@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MaiBot · 桌面陪伴台</title>
+  <link rel="stylesheet" href="/app.css" />
+</head>
+<body data-theme="light">
+  <!-- 8-way native Win32 resize hit zones (hidden when maximized) -->
+  <div class="resize-zone resize-n" data-edge="n"></div>
+  <div class="resize-zone resize-s" data-edge="s"></div>
+  <div class="resize-zone resize-w" data-edge="w"></div>
+  <div class="resize-zone resize-e" data-edge="e"></div>
+  <div class="resize-zone resize-nw" data-edge="nw"></div>
+  <div class="resize-zone resize-ne" data-edge="ne"></div>
+  <div class="resize-zone resize-sw" data-edge="sw"></div>
+  <div class="resize-zone resize-se" data-edge="se"></div>
+
+  <div class="window-frame">
+    <!-- Custom Windows Title Bar (36px) -->
+    <header class="titlebar" id="titlebar">
+      <div class="titlebar-drag" id="titlebarDrag">
+        <img class="titlebar-avatar" src="/api/avatar" alt="" onerror="this.style.display='none'" />
+        <span class="titlebar-title" id="windowTitle">MaiBot · 桌面陪伴台</span>
+        <span class="titlebar-pill" id="titleStatusPill">连接中</span>
+      </div>
+      <div class="titlebar-controls">
+        <button class="tb-btn tb-theme" id="btnTheme" title="切换浅色 / 深色主题" aria-label="切换主题">
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.35">
+            <path id="themeIconPath" d="M13.5 9.8A5.8 5.8 0 0 1 6.2 2.5a6 6 0 1 0 7.3 7.3Z" />
+          </svg>
+        </button>
+        <button class="tb-btn tb-min" id="btnMin" title="最小化" aria-label="最小化">
+          <svg viewBox="0 0 10 10" width="10" height="10"><path d="M0 5h10" stroke="currentColor" stroke-width="1" /></svg>
+        </button>
+        <button class="tb-btn tb-max" id="btnMax" title="最大化" aria-label="最大化">
+          <svg viewBox="0 0 10 10" width="10" height="10" id="iconMax">
+            <rect x="0.5" y="0.5" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1" />
+          </svg>
+          <svg viewBox="0 0 10 10" width="10" height="10" id="iconRestore" hidden>
+            <path d="M2.5 2.5V0.5h7v7h-2M0.5 2.5h7v7h-7z" fill="none" stroke="currentColor" stroke-width="1" />
+          </svg>
+        </button>
+        <button class="tb-btn tb-close" id="btnClose" title="关闭" aria-label="关闭">
+          <svg viewBox="0 0 10 10" width="10" height="10">
+            <path d="M0.5 0.5l9 9M9.5 0.5l-9 9" stroke="currentColor" stroke-width="1.1" />
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main App Shell -->
+    <div class="shell-body">
+      <aside class="sidebar">
+        <div class="brand-card">
+          <img class="brand-avatar" src="/api/avatar" alt="桌宠" onerror="this.style.display='none'" />
+          <div class="brand-meta">
+            <div class="brand-name" id="brandName">桌宠</div>
+            <div class="brand-sub" id="brandSub">MaiBot 接管桌面端</div>
+          </div>
+        </div>
+
+        <nav class="nav-list" role="tablist">
+          <button class="nav-item is-active" data-tab="chat" role="tab" aria-selected="true">
+            <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6">
+              <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h7A2.5 2.5 0 0 1 16 5.5v5A2.5 2.5 0 0 1 13.5 13H9l-3.5 3v-3H6.5A2.5 2.5 0 0 1 4 10.5v-5Z" />
+            </svg>
+            <span>接管会话</span>
+          </button>
+          <button class="nav-item" data-tab="dress" role="tab" aria-selected="false">
+            <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6">
+              <path d="M7 3.5 4 5.5 5.5 9l1.5-.8V16.5h6V8.2L14.5 9 16 5.5l-3-2a3 3 0 0 1-6 0Z" />
+            </svg>
+            <span>桌宠装扮</span>
+          </button>
+          <button class="nav-item" data-tab="status" role="tab" aria-selected="false">
+            <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6">
+              <circle cx="10" cy="10" r="6.5" />
+              <path d="M10 6.5v4l2.6 1.5" />
+            </svg>
+            <span>接管状态</span>
+          </button>
+        </nav>
+
+        <div class="sidebar-footer">
+          <button class="native-coo-btn" id="btnOpenNativeCoo" title="唤起原生 Coopanion 设置窗口">
+            <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6">
+              <rect x="3" y="4" width="14" height="12" rx="2" />
+              <path d="M8 4v12" />
+            </svg>
+            <span>启动原生 Coo 界面</span>
+          </button>
+        </div>
+      </aside>
+
+      <main class="content">
+        <!-- Tab 1: Chat -->
+        <section class="tab-panel is-active" id="tab-chat">
+          <div class="panel-topbar">
+            <div class="panel-topbar-left">
+              <select class="channel-select" id="channelSelect" aria-label="选择会话"></select>
+              <span class="status-text" id="chatStatus">正在同步会话…</span>
+            </div>
+            <div class="panel-topbar-right">
+              <button class="ghost-btn" id="btnOlder" hidden>加载更早消息</button>
+              <button class="ghost-btn" id="btnTogglePet" title="显示或隐藏桌宠窗口">显隐桌宠</button>
+            </div>
+          </div>
+
+          <ol class="chat-list" id="chatList" aria-label="已同步消息"></ol>
+
+          <form class="compose-bar" id="composeForm">
+            <textarea class="compose-input" id="composeInput" rows="2" maxlength="8000" placeholder="发给 MaiBot…（Enter 发送，Shift+Enter 换行）"></textarea>
+            <button class="primary-btn" id="btnSend" type="submit">发送</button>
+          </form>
+        </section>
+
+        <!-- Tab 2: Dress -->
+        <section class="tab-panel" id="tab-dress">
+          <div class="panel-topbar">
+            <div class="panel-topbar-left">
+              <h2 class="panel-title">桌宠装扮</h2>
+              <span class="status-text" id="dressHint">修改形象、缩放与配色将实时生效并持久保存</span>
+            </div>
+            <div class="panel-topbar-right">
+              <button class="ghost-btn" id="btnReloadDress">刷新装扮页</button>
+            </div>
+          </div>
+          <div class="dress-stage" id="dressStage">
+            <div class="dress-placeholder" id="dressPlaceholder">正在等待桌宠渲染服务就绪…</div>
+            <iframe class="dress-frame" id="dressFrame" title="桌宠装扮" referrerpolicy="no-referrer" hidden></iframe>
+          </div>
+        </section>
+
+        <!-- Tab 3: Status -->
+        <section class="tab-panel" id="tab-status">
+          <div class="panel-topbar">
+            <div class="panel-topbar-left">
+              <h2 class="panel-title">接管与桌面壳状态</h2>
+            </div>
+            <div class="panel-topbar-right">
+              <button class="ghost-btn" id="btnRefreshOverview">刷新</button>
+            </div>
+          </div>
+          <div class="status-grid" id="statusGrid"></div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Image Lightbox -->
+  <div class="lightbox" id="lightbox" hidden>
+    <img id="lightboxImg" alt="预览图片" />
+  </div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

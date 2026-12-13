@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Local runtime data & backups
+*.sqlite3
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
+proactive_state.json
+.bak-*/
+.env
+.env.*
+
+# .NET shell build artifacts
+shell/bin/
+shell/obj/
+dist-shell/
+
+# Node / Web
+node_modules/
+*.log
+.DS_Store
+Thumbs.db

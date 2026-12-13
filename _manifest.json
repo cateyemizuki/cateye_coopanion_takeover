@@ -1,0 +1,32 @@
+{
+  "manifest_version": 2,
+  "id": "cateye.coopanion-takeover",
+  "version": "0.3.0",
+  "name": "Coopanion 接管",
+  "description": "用 MaiBot 统一接管 Coopanion 桌宠：Planner 负责决策与桌宠动作，Replyer 负责带表情动作标记的人设回复，并支持基于桌面与游戏活动的拟人化主动陪伴。",
+  "author": {
+    "name": "cateye",
+    "url": "https://github.com/cateyemizuki"
+  },
+  "license": "MIT",
+  "host_application": {
+    "min_version": "1.4.6",
+    "max_version": "1.99.99"
+  },
+  "sdk": {
+    "min_version": "2.23.0",
+    "max_version": "2.99.99"
+  },
+  "plugin_type": "integration",
+  "capabilities": [
+    "api.call",
+    "chat.get_private_streams",
+    "maisaka.proactive.trigger"
+  ],
+  "urls": {
+    "repository": "https://github.com/cateyemizuki/cateye_coopanion_takeover"
+  },
+  "i18n": {
+    "default_locale": "zh-CN"
+  }
+}

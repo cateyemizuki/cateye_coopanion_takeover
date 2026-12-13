@@ -1,0 +1,33 @@
+{
+  "name": "cortico-world-cateye-coopanion-takeover",
+  "version": "0.3.0",
+  "type": "module",
+  "description": "在 Coopanion 中启动 MaiBot 接管独立原生桌面窗口，支持会话同步、桌宠装扮持久化、桌面活动感知与一键唤起原生 Coo 界面。",
+  "main": "index.mjs",
+  "files": [
+    "index.mjs",
+    "activity_watcher.mjs",
+    "handoff.mjs",
+    "native_renderer.mjs",
+    "shell_launcher.mjs",
+    "shell_server.mjs",
+    "shell_ui/",
+    "webui.js",
+    "webui.css",
+    "ENV_PROMPT.md"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "keywords": [
+    "cortico-world",
+    "cortico"
+  ],
+  "cortico": {
+    "kind": "world",
+    "api": 6,
+    "displayName": "MaiBot 接管",
+    "webUiClient": "webui.js",
+    "webUiStyle": "webui.css"
+  }
+}
