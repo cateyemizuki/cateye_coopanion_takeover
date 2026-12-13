@@ -751,7 +751,14 @@ class CoopanionTakeover(MaiBotPlugin):
         now_m = monotonic()
         self._inputs = {k: v for k, v in self._inputs.items() if v["until"] > now_m}
         self._inputs_by_id = {k: v for k, v in self._inputs_by_id.items() if v["until"] > now_m}
-        entry = {"kind": kind, "message_id": message_id, "until": now_m + 180.0, "handled": False}
+        entry = {
+            "kind": kind,
+            "message_id": message_id,
+            "until": now_m + 180.0,
+            "handled": False,
+            "acted": False,
+            "replied": False,
+        }
         self._inputs[alias] = entry
         self._inputs_by_id[message_id] = entry
         nickname = re.sub(r"(?:（桌面）)+$", "", str(route.get("user_nickname") or ""))
@@ -883,9 +890,16 @@ class CoopanionTakeover(MaiBotPlugin):
         self._last_planner_origin_until = monotonic() + 90.0 if origin else 0.0
         if origin and origin["kind"] == "touch" and self._sleep in {"asleep", "nap"}:
             origin["handled"] = True
+            origin["acted"] = True
+            origin["replied"] = True
         self._thinking_until = monotonic() + 45.0 if origin and not origin["handled"] and available else 0.0
         if origin and origin["kind"] == "touch":
-            allowed = set() if origin["handled"] else GESTURE_TOOLS
+            allowed = set()
+            if not origin.get("handled"):
+                if not origin.get("acted"):
+                    allowed.add("pet_act")
+                if not origin.get("replied"):
+                    allowed.add("reply")
             origin["allowed"] = {tool_name(d) for d in tool_defs} & allowed
             tool_defs = [d for d in tool_defs if tool_name(d) in allowed or tool_name(d) == "wait"]
             for i, definition in enumerate(tool_defs):
@@ -931,24 +945,48 @@ class CoopanionTakeover(MaiBotPlugin):
                 origin["until"] = 0.0
                 if origin.get("kind") == "desktop_proactive":
                     self._active_proactive = None
+            # When Planner invokes reply + desktop action in the same batch, execute pet_act/pet_move_to
+            # before reply so reply's default after_reply="wait" does not cancel the motion.
+            if "reply" in names and (names & {"pet_act", "pet_move_to"}):
+                non_calls = [i for i in items if i.get("item_type") != "FunctionCallItem"]
+                pre_actions = [i for i in calls if i["tool_call"]["func_name"] in {"pet_act", "pet_move_to"}]
+                other_calls = [i for i in calls if i["tool_call"]["func_name"] not in {"pet_act", "pet_move_to"}]
+                return {
+                    "action": "continue",
+                    "modified_kwargs": {**kwargs, "output_items": [*non_calls, *pre_actions, *other_calls]},
+                }
             return {"action": "continue"}
 
-        # A gesture is one optional desktop reaction. Never send a QQ fallback or a timed follow-up.
+        # A gesture allows up to one pet_act and/or one desktop reply (simultaneously or sequentially),
+        # never a QQ fallback or a timed follow-up.
         self._thinking_until = 0.0
-        reaction = next((i for i in calls if i["tool_call"]["func_name"] in origin.get("allowed", ())), None)
-        if reaction and not origin["handled"] and monotonic() < self._lease:
-            origin["handled"] = True
-            if reaction["tool_call"]["func_name"] == "reply":
-                args = dict(reaction["tool_call"].get("args") or {})
+        allowed = origin.get("allowed", set())
+        selected = []
+        if not origin.get("handled") and monotonic() < self._lease:
+            act_call = next(
+                (i for i in calls if i["tool_call"]["func_name"] == "pet_act" and "pet_act" in allowed),
+                None,
+            )
+            reply_call = next(
+                (i for i in calls if i["tool_call"]["func_name"] == "reply" and "reply" in allowed),
+                None,
+            )
+            if act_call is not None:
+                origin["acted"] = True
+                selected.append(act_call)
+            if reply_call is not None:
+                origin["replied"] = True
+                origin["handled"] = True
+                args = dict(reply_call["tool_call"].get("args") or {})
                 args["after_reply"] = "wait"
                 args.pop("wait_seconds", None)
                 args.pop("attach_emoji", None)
-                reaction = {**reaction, "tool_call": {**reaction["tool_call"], "args": args}}
-            selected = reaction
-        else:
+                selected.append({**reply_call, "tool_call": {**reply_call["tool_call"], "args": args}})
+        if not selected:
+            origin["handled"] = True
             origin["until"] = 0.0
             meta = calls[0]["meta"] if calls else {"item_id": uuid4().hex, "logical_turn_id": None, "timestamp": now()}
-            selected = {
+            selected = [{
                 "item_type": "FunctionCallItem",
                 "meta": meta,
                 "tool_call": {
@@ -957,8 +995,8 @@ class CoopanionTakeover(MaiBotPlugin):
                     "args": {},
                     "extra_content": {},
                 },
-            }
-        return {"action": "continue", "modified_kwargs": {**kwargs, "output_items": [selected]}}
+            }]
+        return {"action": "continue", "modified_kwargs": {**kwargs, "output_items": selected}}
 
     def _planner_prompt_block(self, available, origin):
         source = ""
@@ -966,8 +1004,8 @@ class CoopanionTakeover(MaiBotPlugin):
             if origin["kind"] == "touch":
                 source = (
                     "\n本轮消息来自 Coo（Coopanion）桌宠动作通知，不当作用户说的话。"
-                    "轻触可以无声结束（wait）或只用 `pet_act` 做表情回应；"
-                    "想开口回应就调用一次 `reply`（会走 Replyer 直接发往桌宠气泡，自动带表情动作）。"
+                    "轻触可以无声结束（wait）、只用 `pet_act` 做动作、只用 `reply` 开口，"
+                    "也可以同时调用 `pet_act` 和 `reply` 边做动作边说话（`reply` 走 Replyer 发往桌宠气泡，本身也可穿插表情动作）。"
                     "放下或抛出表示已松手。禁止发 QQ、追问或定时续聊。"
                 )
             elif origin["kind"] == "desktop_proactive":

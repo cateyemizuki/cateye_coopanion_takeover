@@ -351,6 +351,75 @@ class TestReplyPlannerRouting(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(prep["action"], "abort")
 
+    async def test_touch_allows_pet_act_and_reply_together_and_reorders(self):
+        touch_id = "coo:touch-combo"
+        alias = plugin_mod.display_id(touch_id)
+        entry = {
+            "kind": "touch", "message_id": touch_id,
+            "until": plugin_mod.monotonic() + 60.0,
+            "handled": False, "acted": False, "replied": False,
+        }
+        self.plugin._inputs[alias] = entry
+        self.plugin._inputs_by_id[touch_id] = entry
+        items = [{"item_type": "UserMessageItem", "parts": [{"type": "text", "text": f'<message msg_id="{alias}">被摸了</message>'}]}]
+        tool_defs = [{"name": "wait"}, {"name": "reply"}, {"name": "pet_act"}, {"name": "pet_move_to"}]
+
+        before = await self.plugin.planner(session_id="sess-target", items=items, tool_definitions=tool_defs)
+        names = [d["name"] for d in before["modified_kwargs"]["tool_definitions"]]
+        self.assertEqual(set(names), {"wait", "reply", "pet_act"})
+
+        # Even if Planner emits reply before pet_act, planned() keeps both and places pet_act first.
+        calls = [
+            {"item_type": "FunctionCallItem", "meta": {}, "tool_call": {"call_id": "c1", "func_name": "reply", "args": {"chat_anlyze": "被摸了", "attach_emoji": "happy"}}},
+            {"item_type": "FunctionCallItem", "meta": {}, "tool_call": {"call_id": "c2", "func_name": "pet_act", "args": {"actions": ["shy"]}}},
+        ]
+        after = await self.plugin.planned(session_id="sess-target", output_items=calls)
+        out = after["modified_kwargs"]["output_items"]
+        self.assertEqual([o["tool_call"]["func_name"] for o in out], ["pet_act", "reply"])
+        self.assertEqual(out[1]["tool_call"]["args"]["after_reply"], "wait")
+        self.assertNotIn("attach_emoji", out[1]["tool_call"]["args"])
+
+    async def test_touch_sequential_pet_act_then_reply(self):
+        touch_id = "coo:touch-seq"
+        alias = plugin_mod.display_id(touch_id)
+        entry = {
+            "kind": "touch", "message_id": touch_id,
+            "until": plugin_mod.monotonic() + 60.0,
+            "handled": False, "acted": False, "replied": False,
+        }
+        self.plugin._inputs[alias] = entry
+        items = [{"item_type": "UserMessageItem", "parts": [{"type": "text", "text": f'<message msg_id="{alias}">被戳了</message>'}]}]
+        tool_defs = [{"name": "wait"}, {"name": "reply"}, {"name": "pet_act"}]
+
+        # Step 1: pet_act only
+        await self.plugin.planner(session_id="sess-target", items=items, tool_definitions=tool_defs)
+        await self.plugin.planned(
+            session_id="sess-target",
+            output_items=[{"item_type": "FunctionCallItem", "meta": {}, "tool_call": {"call_id": "c1", "func_name": "pet_act", "args": {"actions": ["wave"]}}}],
+        )
+        # Step 2: reply must still be offered (pet_act removed to prevent loops)
+        step2 = await self.plugin.planner(session_id="sess-target", items=items, tool_definitions=tool_defs)
+        self.assertEqual({d["name"] for d in step2["modified_kwargs"]["tool_definitions"]}, {"wait", "reply"})
+
+    async def test_normal_chat_reorders_pet_act_before_reply(self):
+        msg_id = "coo:chat-combo"
+        alias = plugin_mod.display_id(msg_id)
+        entry = {
+            "kind": "message", "message_id": msg_id,
+            "until": plugin_mod.monotonic() + 60.0,
+            "handled": False, "acted": False, "replied": False,
+        }
+        self.plugin._inputs[alias] = entry
+        items = [{"item_type": "UserMessageItem", "parts": [{"type": "text", "text": f'<message msg_id="{alias}">早安</message>'}]}]
+        tool_defs = [{"name": "wait"}, {"name": "reply"}, {"name": "pet_act"}]
+        await self.plugin.planner(session_id="sess-target", items=items, tool_definitions=tool_defs)
+        calls = [
+            {"item_type": "FunctionCallItem", "meta": {}, "tool_call": {"call_id": "c1", "func_name": "reply", "args": {"chat_anlyze": "打招呼"}}},
+            {"item_type": "FunctionCallItem", "meta": {}, "tool_call": {"call_id": "c2", "func_name": "pet_act", "args": {"actions": ["wave"]}}},
+        ]
+        after = await self.plugin.planned(session_id="sess-target", output_items=calls)
+        self.assertEqual([o["tool_call"]["func_name"] for o in after["modified_kwargs"]["output_items"]], ["pet_act", "reply"])
+
 
 if __name__ == "__main__":
     unittest.main()
