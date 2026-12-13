@@ -504,7 +504,7 @@ class CoopanionTakeover(MaiBotPlugin):
             return {"success": True, "external_message_id": "coo-skip:" + uuid4().hex}
         if not await self._available():
             return {"success": False, "error": TOOL_UNAVAILABLE}
-        request_id = "reply-" + uuid4().hex
+        request_id = "native-" + uuid4().hex
         try:
             resp = await self.ctx.api.call(
                 HUB + "call",

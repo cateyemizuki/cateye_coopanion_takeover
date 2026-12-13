@@ -351,6 +351,7 @@ class TestReplyPlannerRouting(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(egress["success"])
         native_calls = [c for c in self.api.calls if c[0].endswith("call") and c[1].get("command") == plugin_mod.NATIVE_COMMAND]
         self.assertEqual(len(native_calls), 1)
+        self.assertRegex(native_calls[0][1]["args"]["id"], r"^native-[a-f0-9]{32}$")
         self.assertEqual(native_calls[0][1]["args"]["name"], "pet_say")
         self.assertEqual(native_calls[0][1]["args"]["args"]["script"], raw_reply)
 
