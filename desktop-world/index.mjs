@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { ActivityWatcher } from './activity_watcher.mjs';
 import { NativeHandoff } from './handoff.mjs';
 import { NativeRenderer } from './native_renderer.mjs';
-import { ShellLauncher } from './shell_launcher.mjs';
+import { ShellLauncher, SHELL_SHA256 } from './shell_launcher.mjs';
 import { ShellServer } from './shell_server.mjs';
 
 const ID = 'cateye-coopanion-takeover';
@@ -25,7 +25,7 @@ const DEFAULTS = {
   activityEnabled: true,
   activityIgnoreProcesses: [],
   shellRepo: 'cateyemizuki/cateye_coopanion_takeover',
-  shellSha256: '',
+  shellSha256: SHELL_SHA256,
   shellReleaseBaseUrl: '',
 };
 
@@ -513,6 +513,10 @@ class TakeoverWorld {
 
 export default {
   id: ID, label: 'MaiBot 接管', defaults: () => ({ ...DEFAULTS }),
+  describe: {
+    tools: [],
+    events: [{ type: 'coopanion.takeover.record', description: { zh: '同步 MaiBot 会话记录（仅存储，不触发本机模型）。', en: 'Mirrors MaiBot conversation records without triggering the local model.' } }]
+  },
   preflight(context) {
     if (!context.secret(ACCESS_KEY)) throw new Error('请设置 COOPANION_TAKEOVER_ACCESS_TOKEN。');
   },

@@ -14,7 +14,11 @@
     "shell_ui/",
     "webui.js",
     "webui.css",
-    "ENV_PROMPT.md"
+    "ENV_PROMPT.md",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md",
+    "describe.json"
   ],
   "engines": {
     "node": ">=22"
@@ -28,6 +32,37 @@
     "api": 6,
     "displayName": "MaiBot 接管",
     "webUiClient": "webui.js",
-    "webUiStyle": "webui.css"
-  }
+    "webUiStyle": "webui.css",
+    "tags": [
+      "im",
+      "qq",
+      "companion",
+      "external-setup",
+      "requires-extension",
+      "unofficial-api",
+      "sensitive-data",
+      "injection-risk"
+    ],
+    "describe": "describe.json",
+    "locales": {
+      "en": {
+        "displayName": "MaiBot Takeover",
+        "description": "Connect Coopanion to your own MaiBot via Cateye Connect, with synchronized chat, desktop pet interactions and optional Windows activity awareness."
+      }
+    }
+  },
+  "license": "MIT",
+  "author": "cateyemizuki",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cateyemizuki/cateye_coopanion_takeover.git",
+    "directory": "desktop-world"
+  },
+  "homepage": "https://github.com/cateyemizuki/cateye_coopanion_takeover#readme",
+  "bugs": {
+    "url": "https://github.com/cateyemizuki/cateye_coopanion_takeover/issues"
+  },
+  "os": [
+    "win32"
+  ]
 }

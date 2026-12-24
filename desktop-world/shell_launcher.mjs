@@ -11,6 +11,7 @@ const THIS_FILE = fileURLToPath(import.meta.url);
 const HERE = dirname(existsSync(THIS_FILE) ? realpathSync(THIS_FILE) : THIS_FILE);
 
 export const SHELL_VERSION = '0.2.0';
+export const SHELL_SHA256 = '3b144a8dd6926b04736c799d1b7a7b960238626c242403bfc36c5bcc7cae0941';
 const REQUIRED_FILES = [
   'TakeoverShell.exe',
   'Microsoft.Web.WebView2.Core.dll',
@@ -110,11 +111,15 @@ export class ShellLauncher {
 
     // Plan A: Download verified release archive from GitHub Releases into context.dataDir/shell/v<version>
     const repo = String(this.context.cfg?.shellRepo || '').trim();
-    const expectedSha = String(this.context.cfg?.shellSha256 || '').trim().toLowerCase();
+    const expectedSha = String(this.context.cfg?.shellSha256 || (repo === 'cateyemizuki/cateye_coopanion_takeover' && !this.context.cfg?.shellReleaseBaseUrl ? SHELL_SHA256 : '')).trim().toLowerCase();
     if (!repo || !/^[\w.-]+\/[\w.-]+$/.test(repo)) {
       const msg = '未找到本地桌面壳，且未配置有效的 GitHub 仓库（shellRepo）用于按需下载。';
       this.lastError = msg;
       throw new Error(msg);
+    }
+
+    if (!/^[a-f0-9]{64}$/.test(expectedSha)) {
+      throw new Error('下载桌面壳前必须配置有效的 SHA-256 校验值。');
     }
 
     const tag = 'shell-v' + SHELL_VERSION;
@@ -136,7 +141,7 @@ export class ShellLauncher {
       await writeFile(tmpZip, bytes);
 
       const actualSha = createHash('sha256').update(bytes).digest('hex').toLowerCase();
-      if (expectedSha && actualSha !== expectedSha) {
+      if (actualSha !== expectedSha) {
         throw new Error(`桌面壳 SHA-256 校验不匹配（期望 ${expectedSha.slice(0, 12)}…，实际 ${actualSha.slice(0, 12)}…）`);
       }
 

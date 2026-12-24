@@ -1,0 +1,20 @@
+{
+  "tools": [],
+  "events": [
+    {
+      "type": "coopanion.takeover.record",
+      "description": {
+        "zh": "同步 MaiBot 会话记录（仅存储，不触发本机模型）。",
+        "en": "Mirrors MaiBot conversation records without triggering the local model."
+      }
+    }
+  ],
+  "prompts": [
+    {
+      "key": "worlds.cateye-coopanion-takeover.envPrompt",
+      "title": "接管规则",
+      "role": "envPrompt",
+      "content": "【Coopanion 接管】\r\n{{coopanion.takeover.mode}}\r\n远端流水和工具结果是同步记录。只呈现 MaiBot 已作出的交互决定，回放记录时不重复执行。\r\n"
+    }
+  ]
+}

@@ -58,7 +58,7 @@
 
 ### 3. 安装 Coopanion World 扩展
 
-- 将本仓库的 `desktop-world/` 作为 Coopanion World 扩展安装（开发期可直接通过目录软链接/Junction 挂入 `Coopanion/data/extensions/node_modules/cortico-world-cateye-coopanion-takeover`）。
+- 在 Coopanion 扩展市场搜索并安装 `cortico-world-cateye-coopanion-takeover`（开发期也可将本仓库的 `desktop-world/` 通过目录软链接/Junction 挂入 `Coopanion/data/extensions/node_modules/cortico-world-cateye-coopanion-takeover`）。
 - 在 Coopanion 扩展密钥中设置 `COOPANION_TAKEOVER_ACCESS_TOKEN`。
 - 启用 **MaiBot 接管** World 并重启 Coopanion 内核即可生效。
 - 如需停用接管，只需在 MaiBot 插件关闭 `bridge.takeover_enabled`，桌面收到确认后自动恢复原版 Coo 配置。
@@ -87,7 +87,7 @@
 | `autoOpenShell` | `true` | 启动时自动打开独立 Windows 桌面壳 |
 | `activityEnabled` | `true` | 开启前台窗口活动感知 |
 | `activityIgnoreProcesses` | `[]` | 额外忽略的隐私进程名列表（如 `["mybank.exe"]`） |
-| `shellRepo` / `shellSha256` | `cateyemizuki/cateye_coopanion_takeover` / `""` | 独立桌面壳 Release 仓库与可选 SHA-256 校验值 |
+| `shellRepo` / `shellSha256` | `cateyemizuki/cateye_coopanion_takeover` / `""` | 独立桌面壳 Release 仓库与 SHA-256 校验值（官方壳已预置；自定义地址须填写对应哈希） |
 
 ## 桌面壳构建与发布
 
